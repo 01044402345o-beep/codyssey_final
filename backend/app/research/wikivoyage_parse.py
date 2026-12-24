@@ -215,9 +215,14 @@ def listings(text: str, page: str = "", lang: str = "en") -> list[dict]:
     return out
 
 
+_CITY_ARTICLE = re.compile(r"\{\{\s*(?:outline|usable|guide|star)city\b", re.I)
+
+
 def districts(text: str, title: str, limit: int = 2) -> list[str]:
-    """{{Regionlist}} 의 regionNname 에 걸린 '<문서>/<구역>' 하위 문서 제목(순서대로 최대 limit)."""
+    """{{Regionlist}} 의 regionNname 에 걸린 구역 문서 제목(순서대로 최대 limit). 도시 문서가 아니면 '<문서>/…' 만 받는다
+    (지역 문서의 Regionlist 는 다른 도시들이다). 없으면 Districts 섹션의 '<문서>/…' 링크를 쓴다(지도에만 적은 문서)."""
     out: list[str] = []
+    own_titles = bool(_CITY_ARTICLE.search(text))
     for _s, _e, inner in _templates(text):
         parts = _split_params(inner)
         if parts[0].strip().lower() != "regionlist":
@@ -227,10 +232,16 @@ def districts(text: str, title: str, limit: int = 2) -> list[str]:
             if not re.fullmatch(r"\s*region\d+name\s*", k):
                 continue
             m = re.search(r"\[\[([^\]|]+)", v)
-            if m and m.group(1).strip().startswith(title + "/") and m.group(1).strip() not in out:
-                out.append(m.group(1).strip())
+            sub = m.group(1).split("#")[0].strip() if m else ""
+            if sub and (own_titles or sub.startswith(title + "/")) and ":" not in sub and sub not in out:
+                out.append(sub)
             if len(out) >= limit:
                 return out
+    if not out:
+        for heading, body in sections(text):
+            if heading.casefold() == "districts":
+                found = re.findall(r"\[\[(%s/[^\]|#]+)" % re.escape(title), body)
+                out = list(dict.fromkeys(x.strip() for x in found))[:limit]
     return out
 
 
