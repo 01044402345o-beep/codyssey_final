@@ -5,6 +5,7 @@ import gzip
 import json
 import os
 import unittest
+import urllib.parse
 from unittest import mock
 
 from app.research import cache as rcache
@@ -46,6 +47,79 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(wp.clean("a\x00b <script>x</script> http://evil.example/p c"), "a b x c")
         out = wp.clean("word " * 200, 30)
         self.assertTrue(out.endswith("…") and len(out) <= 31)
+
+
+def regionlist(*links):
+    rows = "".join(f"| region{i}name=[[{t}]]\n" for i, t in enumerate(links, 1))
+    return "==Districts==\n{{Regionlist\n" + rows + "}}\n"
+
+
+def see_page(*names):
+    return "==See==\n" + "".join(f"* {{{{see| name={n}}}}}\n" for n in names)
+
+
+class Wiki:
+    """제목→위키텍스트만 답하는 가짜 MediaWiki. asked 에 요청마다의 제목 목록이 남는다."""
+
+    def __init__(self, pages):
+        self.pages, self.asked = pages, []
+
+    def __call__(self, method, url, body, headers, timeout):
+        titles = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["titles"][0].split("|")
+        self.asked.append(titles)
+        out = [{"title": t, "revisions": [{"revid": 1, "slots": {"main": {"content": self.pages[t]}}}]}
+               for t in titles if t in self.pages]
+        return 200, json.dumps({"query": {"pages": out}}).encode(), {}
+
+
+@mock.patch.dict(os.environ, ENV)
+class DistrictTest(unittest.TestCase):
+    def fetch(self, city, pages):
+        wiki = Wiki(pages)
+        return wikivoyage.fetch(http(wiki), [city])["data"], wiki
+
+    def test_many_do_listings_do_not_hide_missing_sights(self):
+        top = regionlist("Amsterdam/Jordaan") + "==Do==\n" + "".join(f"* {{{{do| name=Tour {i}}}}}\n" for i in range(34))
+        d, _ = self.fetch("Amsterdam", {"Amsterdam": top, "Amsterdam/Jordaan": see_page("Anne Frank House")})
+        self.assertIn("Anne Frank House", [x["name"] for x in d["listings"]])
+
+    def test_city_article_districts_may_have_their_own_titles(self):
+        text = regionlist("Sydney City Centre|City Centre", "The Rocks") + "{{guidecity}}"
+        self.assertEqual(wp.districts(text, "Sydney"), ["Sydney City Centre", "The Rocks"])
+
+    def test_region_article_does_not_treat_other_places_as_districts(self):
+        self.assertEqual(wp.districts(regionlist("Yokohama", "Kamakura") + "{{usableregion}}", "Kanto"), [])
+
+    def test_districts_named_only_on_the_district_map(self):
+        text = ("==Districts==\n{{Mapshape|title=[[Madrid/Salamanca|Salamanca]]}}\n"
+                "{{Mapshape|title=[[Madrid/Moncloa|Moncloa]]}}\n==See==\n[[Madrid/Elsewhere]]\n")
+        self.assertEqual(wp.districts(text, "Madrid"), ["Madrid/Salamanca", "Madrid/Moncloa"])
+
+    def test_reads_six_districts_in_batches_of_three(self):
+        names = [f"Tokyo/D{i}" for i in range(1, 9)]
+        pages = {"Tokyo": regionlist(*names), **{n: see_page(f"Sight {n[-1]}") for n in names}}
+        d, wiki = self.fetch("Tokyo", pages)
+        self.assertEqual(wiki.asked[1:], [names[:3], names[3:6]])
+        self.assertEqual(d["pages"], ["Tokyo"] + names[:6])
+
+    def test_every_district_reaches_the_first_candidates(self):
+        pages = {"Tokyo": regionlist("Tokyo/A", "Tokyo/B"),
+                 "Tokyo/A": see_page(*[f"A{i}" for i in range(50)]), "Tokyo/B": see_page("B0", "B1")}
+        d, _ = self.fetch("Tokyo", pages)
+        self.assertEqual([x["name"] for x in d["listings"][:4]], ["A0", "B0", "A1", "B1"])
+        self.assertEqual(len(d["listings"]), 40)          # 종류별 상한(52곳 중 40곳)
+
+    def test_district_redirecting_to_the_city_article_is_not_read_twice(self):
+        pages = {"Osaka": regionlist("Osaka/Kita", "Osaka/Umeda") + see_page("Castle"), "Osaka/Kita": see_page("Sky Building")}
+
+        class Redirect(Wiki):
+            def __call__(self, method, url, body, headers, timeout):
+                status, raw, head = super().__call__(method, url.replace("Osaka%2FUmeda", "Osaka"), body, headers, timeout)
+                return status, raw, head
+
+        d = wikivoyage.fetch(http(Redirect(pages)), ["Osaka"])["data"]
+        self.assertEqual(d["pages"], ["Osaka", "Osaka/Kita"])
+        self.assertEqual(sorted(x["name"] for x in d["listings"]), ["Castle", "Sky Building"])
 
 
 class NetTest(unittest.TestCase):
