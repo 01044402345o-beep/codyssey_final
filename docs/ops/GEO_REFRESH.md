@@ -88,3 +88,12 @@ GeoNames 덤프는 키·한도가 없다(약 630MB 를 러너가 매주 받는�
 | 수도 확인 | 231개국 일치. 13개국은 표기·영토 차이로 경고(AG, CW, EH, GD, GG, IO, KZ, MN, MO, PS, PW, VU, WF) |
 | 교차 소스 경고 | dr5hn 대비 우리만: AN·CS(폐지 코드) / CountriesNow 보다 적은 곳: FK |
 | 소요 | 492초(덤프 약 630MB 다운로드 포함, 가정용 회선) |
+
+## Supabase 에 저장하기 (Firestore 를 못 쓸 때)
+
+국가·도시 목록과 도시 조사 캐시는 Supabase 에 둘 수 있습니다(`backend/app/doc_store.py`). 계정 기록·증거 기록은 옮기지 않습니다.
+
+1. 표 만들기: `supabase/migrations/20261224000000_docs.sql` 을 적용합니다.
+2. Render 환경변수 `DOC_STORE=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`(서비스 키, 비밀).
+3. GitHub 변수 `DOC_STORE`, `SUPABASE_URL` 과 Secret `SUPABASE_SERVICE_KEY` 를 넣으면 `geo-refresh` 도 Supabase 에 씁니다.
+4. 되돌리기: Render 와 GitHub 의 `DOC_STORE` 를 지웁니다.

@@ -22,7 +22,7 @@ import time
 from collections import OrderedDict
 from typing import Any, Callable, Optional
 
-from . import firebase_admin
+from . import doc_store, firebase_admin
 
 TTL = 6 * 3600
 MAX_CITIES_PER_COUNTRY = 20_000     # 첫 샤드 중 인구 상위만(메모리 상한)
@@ -58,6 +58,11 @@ def _plain(v: dict) -> Any:
 
 
 def _default_fetch(subpath: str) -> dict:
+    if doc_store.enabled():
+        try:
+            return doc_store.request("GET", subpath)
+        except doc_store.DocStoreError as exc:
+            raise GeoError(503, "geo_unavailable") from exc
     try:
         admin = firebase_admin.get_admin()
     except firebase_admin.AdminError as exc:

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import base64
 import csv
 import gzip
@@ -44,6 +45,7 @@ SHARD_MAX = 800_000          # gzip 바이트. Firestore 문서 1MiB 안에 다�
 RAW_CHUNK = 3_000_000        # 샤드 하나로 시도할 JSON 원문 크기(압축 전)
 COMMIT_MAX_BYTES = 8_000_000  # documents:commit 요청 한 번(10MiB 상한 아래)
 COMMIT_MAX_WRITES = 450      # 500건 상한 아래
+SUPABASE_BATCH_BYTES = 2_000_000   # 느린 회선에서도 제한시간 안에 올라가는 크기
 
 # 회귀 검사 기준(이전 스냅샷 대비)
 MAX_TOTAL_DROP = 0.02        # 전체 도시 수 2% 넘게 줄면 실패
@@ -383,6 +385,52 @@ class Firestore:
         return len(batches)
 
 
+def _doc_store():
+    """backend/app/doc_store.py 를 패키지 설치 없이 불러온다(이 스크립트는 표준 라이브러리만 쓴다)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "backend", "app", "doc_store.py")
+    spec = importlib.util.spec_from_file_location("madi_doc_store", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class SupabaseStore:
+    """Firestore 와 같은 get·name·commit 을 Supabase 에 한다(DOC_STORE=supabase)."""
+
+    def __init__(self, opener: Opener = urllib.request.urlopen) -> None:
+        self.docs, self.opener = _doc_store(), opener
+
+    def get(self, collection: str, doc: str) -> Optional[dict]:
+        got = self.docs.request("GET", "%s/%s" % (collection, doc), opener=self.opener)
+        return {k: _fs_plain(v) for k, v in got["fields"].items()} if got else None
+
+    def name(self, collection: str, doc: str) -> str:
+        return "%s/%s" % (collection, doc)
+
+    def commit(self, writes: list[dict]) -> int:
+        batches, cur, size = [], [], 0
+        for w in (x["update"] for x in writes if "update" in x):
+            n = len(json.dumps(w))
+            if cur and (size + n > SUPABASE_BATCH_BYTES or len(cur) >= COMMIT_MAX_WRITES):
+                batches.append(cur)
+                cur, size = [], 0
+            cur.append((w["name"], w["fields"]))
+            size += n
+        if cur:
+            batches.append(cur)
+        for batch in batches:
+            try:
+                self.docs.upsert(batch, opener=self.opener, timeout=120)
+            except self.docs.DocStoreError as exc:
+                if str(exc) != "doc_store_unreachable":
+                    raise
+                self.docs.upsert(batch, opener=self.opener, timeout=120)   # 덮어쓰기라 다시 보내도 같다
+        gone = [x["delete"] for x in writes if "delete" in x]
+        for i in range(0, len(gone), 100):         # 삭제는 URL 에 싣는다
+            self.docs.delete(gone[i:i + 100], opener=self.opener)
+        return len(batches) + (len(gone) + 99) // 100
+
+
 def store(fs: Firestore, countries: dict, shards: dict, meta: dict, prev: Optional[dict]) -> dict:
     """바뀐 문서만 쓰고, 사라진 샤드는 지우고, 메타를 마지막에 쓴다."""
     prev_shards = (prev or {}).get("shards") or {}
@@ -429,7 +477,10 @@ def build(work: str, opener: Opener = urllib.request.urlopen) -> tuple[dict, dic
 
 def run(work: str, *, dry_run: bool, project: str, token: str, opener: Opener = urllib.request.urlopen) -> dict:
     countries, shards, sources = build(work, opener)
-    fs = Firestore(project, token, opener) if token else None
+    if (os.environ.get("DOC_STORE") or "").strip().lower() == "supabase":
+        fs = SupabaseStore(opener)
+    else:
+        fs = Firestore(project, token, opener) if token else None
     prev = fs.get("geo_meta", "current") if fs else None
     report = check(countries, shards, prev, cross_sources(opener))
     capital_found = {cc for cc, c in countries.items() if c.pop("capital_found", False)}
