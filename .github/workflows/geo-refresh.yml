@@ -52,6 +52,10 @@ jobs:
         env:
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID || 'com-example-myapplicatio-3bb36' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
+          # DOC_STORE=supabase 면 Firestore 대신 Supabase 에 쓴다(docs/ops/GEO_REFRESH.md)
+          DOC_STORE: ${{ vars.DOC_STORE }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: |
           python3 .github/scripts/geo_refresh.py run --work "$RUNNER_TEMP/geo" --report geo-report.json ${DRY_RUN:+--dry-run}
 

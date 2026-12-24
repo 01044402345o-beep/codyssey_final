@@ -33,7 +33,9 @@ Fetch = Callable[[str, str, Optional[dict]], dict]
 
 
 def _default_fetch() -> Optional[Fetch]:
-    from .. import firebase_admin
+    from .. import doc_store, firebase_admin
+    if doc_store.enabled():
+        return doc_store.request
     if not firebase_admin.configured():
         return None
     try:

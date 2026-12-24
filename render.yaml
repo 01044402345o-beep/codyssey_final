@@ -72,6 +72,13 @@ services:
       # (위키보이지·위키데이터·Open-Meteo·GOV.UK·Frankfurter)를 조사한다. 결과 캐시는 위 서비스 계정으로 Firestore 에 쓴다.
       - key: RESEARCH_ENABLED
         sync: false
+      # 국가·도시 목록과 조사 캐시를 Firestore 대신 Supabase 에 둔다(app/doc_store.py). DOC_STORE=supabase 일 때만.
+      - key: DOC_STORE
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
       # 위키미디어 User-Agent 연락처(선택, 기본은 저장소 URL). 없으면 공유 IP 가 익명 한도(10회/분)로 묶일 수 있다.
       - key: WIKIMEDIA_CONTACT
         sync: false
